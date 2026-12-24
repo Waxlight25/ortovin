@@ -7,50 +7,71 @@ const service = {
  kids:'Дитяча ортодонтія',
  retention:'Ретенція'
 };
-const KEY='ortovin-demo-v1';
-const booking=$('#booking'), log=$('#demo-log'), form=$('#booking-form');
+const booking=$('#booking'),dayms=86400000,cal=$('#dates'),times=$('#times');
+const formatter=(opt)=>new Intl.DateTimeFormat('uk-UA',{timeZone:'UTC',...opt});
+const longDate=formatter({weekday:'long',day:'numeric',month:'long',year:'numeric'});
+const monthName=formatter({month:'long',year:'numeric'});
+const kyiv=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Kyiv',day:'numeric',month:'numeric',year:'numeric',hour:'numeric',minute:'numeric',hourCycle:'h23'});
+function now(){
+ const p=Object.fromEntries(kyiv.formatToParts(new Date()).map(v=>[v.type,Number(v.value)]));
+ return Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute)
+}
+const dateshift=(d,n)=>new Date(d).setUTCMonth(new Date(d).getUTCMonth()+n,1);
+const startMonth=d=>dateshift(d,0);
+const workday=d=>![0,6].includes(new Date(d).getUTCDay());
+let day,month,minute,first,last;
+function slots(d){
+ const current=now();
+ return Array.from({length:18},(_,i)=>540+i*30).filter(m=>workday(d)&&d+m*60000>current)
+}
+function clock(m){return String(Math.floor(m/60)).padStart(2,'0')+':'+(m%60?'30':'00')}
 function book(direction='general'){
- form.reset();
  $('#direction').value=direction;
- $('#form-error').hidden=true;
- $('#booking-success').hidden=true;
- $('#booking-form-view').hidden=false;
- booking.setAttribute('aria-labelledby','booking-title');
- booking.showModal();
+ first=Math.floor(now()/dayms)*dayms;
+ last=first+90*dayms;while(!workday(last))last-=dayms;
+ while(!slots(first).length)first+=dayms;
+ day=first;month=startMonth(day);minute=null;
+ draw();booking.showModal();booking.scrollTop=0
 }
-for(const button of document.querySelectorAll('[data-book]')) button.addEventListener('click',()=>book(button.dataset.book||'general'));
-for(const button of document.querySelectorAll('[data-close]')) button.addEventListener('click',()=>button.closest('dialog').close());
-for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener('click',(e)=>{if(e.target===dialog) dialog.close()});
-function readLog(){
- try {const x=JSON.parse(localStorage.getItem(KEY)||'[]');return Array.isArray(x)?x.filter(a=>a&&typeof a==='object'):[];} catch {return []}
+function tile(label,key,value,selected,disabled,aria){
+ const b=document.createElement('button');b.type='button';b.textContent=label;b.dataset[key]=value;b.disabled=disabled;
+ b.setAttribute('aria-label',aria);b.setAttribute('aria-pressed',String(selected));return b
 }
-form.addEventListener('submit',(e)=>{
- e.preventDefault();
- const fields=new FormData(form);
- const entry={id:'DEMO-'+crypto.getRandomValues(new Uint32Array(1))[0].toString(16).toUpperCase(),direction:service[fields.get('direction')],reason:fields.get('reason'),time:fields.get('time')};
- if(!entry.direction||!entry.reason)return;
- try {localStorage.setItem(KEY,JSON.stringify([entry,...readLog()].slice(0,20)))}catch{$('#form-error').hidden=false;return}
- $('#receipt').textContent=entry.id+' · '+entry.direction+' · '+entry.reason+' · '+entry.time;
- $('#booking-form-view').hidden=true;
- $('#booking-success').hidden=false;
- booking.setAttribute('aria-labelledby','success-title');
- $('#success-title').focus();
-});
-function renderLog(){
- const target=$('#log-content'), entries=readLog();
- target.replaceChildren();
- if(!entries.length){target.textContent='У цьому браузері ще немає демо-заявок.';$('#clear-log').hidden=true;return}
- const list=document.createElement('ul');
- for(const item of entries){const row=document.createElement('li');row.textContent=item.id+' · '+item.direction+' · '+item.reason+' · '+item.time;list.append(row)}
- target.append(list);$('#clear-log').hidden=false;
+function draw(){
+ $('#month').textContent=monthName.format(month).replace(' р.','');
+ $('#prev').disabled=month<=startMonth(first);$('#next').disabled=month>=startMonth(last);
+ cal.replaceChildren();
+ for(let d=month;d<dateshift(month,1);d+=dayms){
+  const b=tile(new Date(d).getUTCDate(),'day',d,d===day,d<first||d>last||!slots(d).length,longDate.format(d));
+  if(d===month)b.style.gridColumnStart=(new Date(d).getUTCDay()+6)%7+1;
+  cal.append(b)
+ }
+ $('#when').textContent=formatter({weekday:'long',day:'numeric',month:'long'}).format(day);
+ times.replaceChildren(...slots(day).map(m=>tile(clock(m),'time',m,m===minute,false,clock(m))));
+ update()
 }
-function openLog(){renderLog();log.showModal()}
-$('#show-demo').addEventListener('click',openLog);
-if(location.hash==='#demo-log'){
- openLog();
- log.addEventListener('close',()=>{$('#show-demo').focus();try{history.replaceState(null,'',location.href.split('#')[0])}catch{}},{once:true});
+function update(){
+ const ready=minute!==null;
+ $('#draft').textContent=ready?'Добрий день! Хочу записатися на консультацію в ORTOVIN. Напрям — '+service[$('#direction').value]+'. Чи можна прийти '+formatter({day:'numeric',month:'long',year:'numeric'}).format(day)+' о '+clock(minute)+'?':'Оберіть бажаний час прийому.';
+ $('#send').disabled=$('#copy').disabled=!ready;$('#copy').textContent='Скопіювати текст';
 }
-$('#clear-log').addEventListener('click',()=>{if(!confirm("Видалити всі демо-заявки з цього браузера?"))return;try{localStorage.removeItem(KEY)}catch{}renderLog()});
+function changeMonth(n){
+ month=dateshift(month,n);day=Math.max(first,month);
+ while(!slots(day).length)day+=dayms;
+ minute=null;draw()
+}
+$('#prev').onclick=()=>changeMonth(-1);$('#next').onclick=()=>changeMonth(1);
+cal.onclick=e=>{if(!e.target.dataset.day)return;day=+e.target.dataset.day;minute=null;draw();cal.querySelector('[aria-pressed=true]').focus({preventScroll:true});if(innerWidth<=680)$('#when').scrollIntoView({block:'start'})};
+times.onclick=e=>{if(!e.target.dataset.time)return;minute=+e.target.dataset.time;for(const b of times.children)b.setAttribute('aria-pressed',String(b===e.target));update();if(innerWidth<=680)$('#send').scrollIntoView({block:'nearest'})};
+$('#direction').onchange=update;
+function valid(){
+ if(!slots(day).includes(minute)){minute=null;draw();$('#draft').textContent='Цей час уже минув. Оберіть інший час або дату.';return false}return true
+}
+$('#send').onclick=()=>{if(valid())window.open('https://wa.me/380674311295?text='+encodeURIComponent($('#draft').textContent),'_blank','noopener,noreferrer')};
+$('#copy').onclick=async()=>{if(!valid())return;try{await navigator.clipboard.writeText($('#draft').textContent);$('#copy').textContent='Скопійовано'}catch{getSelection().selectAllChildren($('#draft'));$('#copy').textContent='Скопіюйте виділений текст'}};
+for(const b of document.querySelectorAll('[data-book]'))b.onclick=()=>book(b.dataset.book||'general');
+$('[data-close]').onclick=()=>booking.close();
+booking.onclick=e=>{if(e.target===booking)booking.close()};
 
 // Motion is progressive: content is visible without scripts and reduced motion stays still.
 const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
