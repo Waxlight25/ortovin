@@ -1,144 +1,86 @@
-'use strict';
-const $ = (s) => document.querySelector(s);
-const service = {
- general:'Загальна консультація',
- aligners:'Елайнери',
- braces:'Брекети',
- kids:'Дитяча ортодонтія',
- retention:'Ретенція'
-};
-const booking=$('#booking'),dayms=86400000,cal=$('#dates'),times=$('#times');
-const formatter=(opt)=>new Intl.DateTimeFormat('uk-UA',{timeZone:'UTC',...opt});
-const longDate=formatter({weekday:'long',day:'numeric',month:'long',year:'numeric'});
-const monthName=formatter({month:'long',year:'numeric'});
-const kyiv=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Kyiv',day:'numeric',month:'numeric',year:'numeric',hour:'numeric',minute:'numeric',hourCycle:'h23'});
-function now(){
- const p=Object.fromEntries(kyiv.formatToParts(new Date()).map(v=>[v.type,Number(v.value)]));
- return Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute)
+const $=s=>document.querySelector(s), modal=$('dialog'), money=x=>x.toLocaleString('uk-UA')+' ₴'
+const services=[
+['Елайнери','aligner','Прозорі капи, які можна зняти для їжі та чищення зубів.','Обговоримо, як часто потрібно змінювати капи та скільки часу носити їх щодня. Для планування лікар може запропонувати цифровий скан зубів.',4,0],
+['Брекети','braces','Металеві або керамічні системи з фіксацією на зубах.','Покажемо обидва види замків, пояснимо, як працює дуга і як очищати ділянки навколо брекетів. Частоту контрольних візитів узгодимо індивідуально.',2,1],
+['Дитяча ортодонтія','child','Спостереження за розвитком щелеп і зміною зубів.','Першу зустріч починаємо зі знайомства з кабінетом. Після огляду пояснимо батькам, чи достатньо спостереження та коли запланувати наступний візит.',0,2],
+['Ретенція','fitting','Підтримка положення зубів після лікування.','Лікар огляне зуби, обговорить знімну капу або фіксований ретейнер, пояснить правила догляду. Якщо вже носите капу, принесіть її на огляд.',6,0]]
+const doctors=[['Ірина Коваль','Ортодонтка','Елайнери та ретенція','На консультації з Іриною ви зможете приміряти демонстраційну капу на моделі та обговорити режим носіння.'],['Марко Савчук','Ортодонт','Брекети та корекція прикусу','Марко покаже різницю між металевими й керамічними системами та пояснить, як проходитимуть контрольні візити.'],['Софія Левчук','Дитяча ортодонтка','Діти та підлітки','Софія дає дитині час освоїтися в кабінеті. Разом із батьками обговорює зміну зубів і графік спостережень.']]
+const prices=[['Консультація ортодонта',800],['Цифрове сканування',1500],['Металеві брекети · 1 щелепа',16500],['Керамічні брекети · 1 щелепа',22000],['Елайнери · початковий комплект',34000],['Контрольний огляд',700],['Ретенційна капа · 1 щелепа',2500],['Фіксований ретейнер · 1 щелепа',2800]]
+
+function menu(open=false,sub=false){
+ $('#menu').classList.toggle('open',open);$('#drop').hidden=!sub
+ $('#list').setAttribute('aria-expanded',sub);$('#burger').setAttribute('aria-expanded',open);$('#burger').textContent=open?'×':'☰'
 }
-const dateshift=(d,n)=>new Date(d).setUTCMonth(new Date(d).getUTCMonth()+n,1);
-const startMonth=d=>dateshift(d,0);
-const workday=d=>![0,6].includes(new Date(d).getUTCDay());
-let day,month,minute,first,last;
+document.addEventListener('keydown',e=>{if(e.key==='Escape')menu()})
+function show(title,html){
+ $('article').innerHTML='<h2 id="title">'+title+'</h2>'+html
+ if(!modal.open)modal.showModal()
+ modal.scrollTop=0;$('#close').focus({preventScroll:true})
+}
+$('#close').onclick=()=>modal.close()
+modal.onclick=e=>{if(e.target===modal)modal.close()}
+let slide=0
+function move(dir){
+ const slides=[['0','Брекети',1],['aligner','Елайнери',0],['child','Дитяча ортодонтія',2]]
+ slide=(slide+dir+3)%3
+ const [src,t,i]=slides[slide]
+ $('#slide').src=src+'.webp';$('#slide').alt=t;$('#caption').dataset.service=i;$('#caption').textContent=t;document.querySelectorAll('[data-slide]').forEach((b,j)=>b.setAttribute('aria-pressed',j===slide))
+}
+document.querySelectorAll('[data-slide]').forEach(b=>b.onclick=()=>move(Number(b.dataset.slide)-slide))
+const kyiv=()=>Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Kyiv',year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date()).map(x=>[x.type,Number(x.value)]))
+let start,offset,day,time
+const stamp=d=>new Date(Date.UTC(start.year,start.month-1+offset,d))
 function slots(d){
- const current=now();
- return Array.from({length:18},(_,i)=>540+i*30).filter(m=>workday(d)&&d+m*60000>current)
+ const today=kyiv(),date=stamp(d)
+ if(!date.getUTCDay()||date.getUTCDay()===6)return []
+ const diff=date-Date.UTC(today.year,today.month-1,today.day)
+ return [9,10,11,12,14,15,16,17].filter(h=>diff>0||diff===0&&h>today.hour).map(h=>String(h).padStart(2,'0')+':00')
 }
-function clock(m){return String(Math.floor(m/60)).padStart(2,'0')+':'+(m%60?'30':'00')}
-function book(direction='general'){
- $('#direction').value=direction;
- first=Math.floor(now()/dayms)*dayms;
- last=first+90*dayms;while(!workday(last))last-=dayms;
- while(!slots(first).length)first+=dayms;
- day=first;month=startMonth(day);minute=null;
- draw();booking.showModal();booking.scrollTop=0
-}
-function tile(label,key,value,selected,disabled,aria){
- const b=document.createElement('button');b.type='button';b.textContent=label;b.dataset[key]=value;b.disabled=disabled;
- b.setAttribute('aria-label',aria);b.setAttribute('aria-pressed',String(selected));return b
-}
-function draw(){
- $('#month').textContent=monthName.format(month).replace(' р.','');
- $('#prev').disabled=month<=startMonth(first);$('#next').disabled=month>=startMonth(last);
- cal.replaceChildren();
- for(let d=month;d<dateshift(month,1);d+=dayms){
-  const b=tile(new Date(d).getUTCDate(),'day',d,d===day,d<first||d>last||!slots(d).length,longDate.format(d));
-  if(d===month)b.style.gridColumnStart=(new Date(d).getUTCDay()+6)%7+1;
-  cal.append(b)
+const fmt=(d,opts)=>stamp(d).toLocaleDateString('uk-UA',{...opts,timeZone:'UTC'})
+function calendar(){
+ $('#month').textContent=fmt(1,{month:'long',year:'numeric'})
+ $('#prev').disabled=!offset;$('#next').disabled=offset>=5
+ let html='<span></span>'.repeat((stamp(1).getUTCDay()+6)%7)
+ for(let d=1;d<=31;d++){
+ if(stamp(d).getUTCMonth()!==stamp(1).getUTCMonth())break
+ const enabled=slots(d).length
+ if(!day&&enabled)day=d
+ html+='<button data-day="'+d+'" aria-pressed="'+(d===day)+'" '+(enabled?'':'disabled')+'>'+d+'</button>'
  }
- $('#when').textContent=formatter({weekday:'long',day:'numeric',month:'long'}).format(day);
- times.replaceChildren(...slots(day).map(m=>tile(clock(m),'time',m,m===minute,false,clock(m))));
- update()
+ $('#dates').innerHTML=html
+ $('#times').innerHTML=day?slots(day).map(h=>'<button data-time="'+h+'" aria-pressed="'+(h===time)+'">'+h+'</button>').join(''):'Перейдіть до наступного місяця.'
+ $('#review').disabled=!time
 }
-function update(){
- const ready=minute!==null;
- $('#draft').textContent=ready?'Добрий день! Хочу записатися на консультацію в ORTOVIN. Напрям — '+service[$('#direction').value]+'. Чи можна прийти '+formatter({day:'numeric',month:'long',year:'numeric'}).format(day)+' о '+clock(minute)+'?':'Оберіть бажаний час прийому.';
- $('#send').disabled=$('#copy').disabled=!ready;$('#copy').textContent='Скопіювати текст';
+function booking(n='',d=''){
+ start=kyiv();offset=0;day=time=null
+ show('Запис на консультацію','<div class="duo"><label>Напрям<select id="direction"><option value="">Консультація</option>'+services.map(([s],i)=>'<option value="'+i+'">'+s+'</option>').join('')+'</select></label><label>Лікар<select id="doctor"></select></label></div><div class="row"><button id="prev" aria-label="Попередній місяць">‹</button><b id="month"></b><button id="next" aria-label="Наступний місяць">›</button></div><div class="days">Пн Вт Ср Чт Пт Сб Нд</div><div id="dates"></div><p>Бажаний час за Києвом</p><div id="times"></div><p>Години роботи студії. Час підтвердить адміністратор.</p><button class="pill" id="review">Переглянути запит</button>')
+ $('.days').innerHTML=$('.days').textContent.split(' ').map(x=>'<span>'+x+'</span>').join('')
+ const sel=$('#direction')
+ sel.value=n
+ sel.onchange=()=>{$('#doctor').innerHTML='<option value="">Будь-хто з команди</option>'+doctors.map(([s],i)=>sel.value===''||services[sel.value][5]===i?'<option value="'+i+'">'+s+'</option>':'').join('')}
+ sel.onchange();$('#doctor').value=d
+ calendar()
 }
-function changeMonth(n){
- month=dateshift(month,n);day=Math.max(first,month);
- while(!slots(day).length)day+=dayms;
- minute=null;draw()
-}
-$('#prev').onclick=()=>changeMonth(-1);$('#next').onclick=()=>changeMonth(1);
-cal.onclick=e=>{if(!e.target.dataset.day)return;day=+e.target.dataset.day;minute=null;draw();cal.querySelector('[aria-pressed=true]').focus({preventScroll:true});if(innerWidth<=680)$('#when').scrollIntoView({block:'start'})};
-times.onclick=e=>{if(!e.target.dataset.time)return;minute=+e.target.dataset.time;for(const b of times.children)b.setAttribute('aria-pressed',String(b===e.target));update();if(innerWidth<=680)$('#send').scrollIntoView({block:'nearest'})};
-$('#direction').onchange=update;
-function valid(){
- if(!slots(day).includes(minute)){minute=null;draw();$('#draft').textContent='Цей час уже минув. Оберіть інший час або дату.';return false}return true
-}
-$('#send').onclick=()=>{if(valid())window.open('https://wa.me/380674311295?text='+encodeURIComponent($('#draft').textContent),'_blank','noopener,noreferrer')};
-$('#copy').onclick=async()=>{if(!valid())return;try{await navigator.clipboard.writeText($('#draft').textContent);$('#copy').textContent='Скопійовано'}catch{getSelection().selectAllChildren($('#draft'));$('#copy').textContent='Скопіюйте виділений текст'}};
-for(const b of document.querySelectorAll('[data-book]'))b.onclick=()=>book(b.dataset.book||'general');
-$('[data-close]').onclick=()=>booking.close();
-booking.onclick=e=>{if(e.target===booking)booking.close()};
-
-// Motion is progressive: content is visible without scripts and reduced motion stays still.
-const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
-const heroArt=document.querySelector('.heroart');
-const motionSwitch=document.querySelector('.motion-switch');
-let pausedByUser=false;
-try{pausedByUser=sessionStorage.getItem('ortovin-motion-paused')==='1';}catch{}
-const runningMotion=new Set();
-const canAnimate=()=>!reducedMotion.matches&&!pausedByUser;
-function refreshMotionControl(){
- document.documentElement.classList.toggle('motion-paused',pausedByUser);
- if(motionSwitch){
-  motionSwitch.hidden=reducedMotion.matches;
-  motionSwitch.setAttribute('aria-pressed',String(pausedByUser));
-  motionSwitch.title=pausedByUser?'Відновити анімацію':'Призупинити анімацію';
-  motionSwitch.querySelector('span').textContent=pausedByUser?'▷':'Ⅱ';
+document.addEventListener('click',e=>{
+ let el=e.target.closest('button,a')
+ if(el?.id==='burger')return menu(!$('#menu').classList.contains('open'))
+ if(el?.id==='list')return menu(true,$('#drop').hidden)
+ menu()
+ if(!el)return
+ let a=el.dataset
+ if('service'in a)location.href=['aligners','braces','kids','retention'][a.service]+'.html'
+ if('book'in a)booking(a.book,a.doctor)
+ if(['prev','next'].includes(el.id)){offset+=el.id==='next'?1:-1;day=time=null;calendar()}
+ if('day'in a){day=+a.day;time=null;calendar()}
+ if('time'in a){time=a.time;calendar()}
+ if(el.id==='review'){
+ if(!slots(day).includes(time)){time=day=null;calendar();return}
+ let msg='Добрий день! Хочу записатися на консультацію в Orvia.\nНапрям — '+$('#direction').selectedOptions[0].text+'.\nЛікар — '+$('#doctor').selectedOptions[0].text+'.\nЗручно '+fmt(day,{day:'numeric',month:'long',year:'numeric'})+' о '+time+' за Києвом. Підтвердьте, будь ласка, чи є вільний час.'
+ let state=[$('#direction').value,$('#doctor').value,offset,day,time]
+ show('Ваш запит','<textarea readonly rows="7"></textarea><p>Запит ще не надіслано. '+(studio.whatsapp?'Відкрийте WhatsApp і надішліть повідомлення адміністратору.':'Виберіть контакт адміністратора у WhatsApp або скопіюйте текст.')+'</p><div class="actions"><a target="_blank" rel="noopener" class="pill" href="https://wa.me/'+studio.whatsapp+'?text='+encodeURIComponent(msg)+'">WhatsApp</a><button class="outline" id="copy">Скопіювати</button><button id="edit">Змінити</button></div>')
+ $('textarea').value=msg
+ $('#edit').onclick=()=>{booking(state[0],state[1]);[offset,day,time]=state.slice(2);calendar()}
+ $('#copy').onclick=async()=>{let b=$('#copy');try{await navigator.clipboard.writeText(msg);b.textContent='Скопійовано'}catch{$('textarea').select();b.textContent=document.execCommand('copy')?'Скопійовано':'Натисніть Ctrl+C'}}
  }
- if(!canAnimate())for(const animation of runningMotion)animation.cancel();
-}
-function animateOnce(element,frames,options){
- if(!canAnimate())return;
- const a=element.animate(frames,options);runningMotion.add(a);
- a.finished.then(()=>runningMotion.delete(a),()=>runningMotion.delete(a));
-}
-refreshMotionControl();reducedMotion.addEventListener('change',refreshMotionControl);
-const serviceFromLink=new URLSearchParams(location.search).get('service');
-if(serviceFromLink && Object.hasOwn(service,serviceFromLink)){
- book(serviceFromLink);
- try{history.replaceState(null,'',location.pathname+location.hash)}catch{}
-}
-motionSwitch?.addEventListener('click',()=>{
- pausedByUser=!pausedByUser;
- try{sessionStorage.setItem('ortovin-motion-paused',pausedByUser?'1':'0');}catch{}
- refreshMotionControl();
-});
+})
 
-if(heroArt && window.matchMedia('(pointer: fine)').matches){
- heroArt.addEventListener('pointermove',(e)=>{
-  if(!canAnimate())return;
-  const rect=heroArt.getBoundingClientRect();
-  heroArt.style.setProperty('--drift-x',((e.clientX-rect.left)/rect.width-.5)*28+'px');
-  heroArt.style.setProperty('--drift-y',((e.clientY-rect.top)/rect.height-.5)*22+'px');
- });
- heroArt.addEventListener('pointerleave',()=>{heroArt.style.removeProperty('--drift-x');heroArt.style.removeProperty('--drift-y');});
-}
-if(!reducedMotion.matches&&'IntersectionObserver' in window&&typeof Element.prototype.animate==='function'){
- const feel='cubic-bezier(.22,.75,.2,1)';
- const lift=[{opacity:.78,transform:'translateY(18px)'},{opacity:1,transform:'none'}];
- document.querySelectorAll('.leadcopy > *').forEach((el,i)=>animateOnce(el,lift,{duration:380,delay:30*i,fill:'backwards',easing:feel}));
- const observer=new IntersectionObserver((entries)=>{
-  for(const entry of entries) if(entry.isIntersecting){
-   animateOnce(entry.target,lift,{duration:510,delay:Number(entry.target.dataset.delay||0),fill:'backwards',easing:feel});
-   observer.unobserve(entry.target);
-  }
- },{threshold:.12});
- document.querySelectorAll('.section-head,.treat,.journey,.person,.information').forEach((el,i)=>{el.dataset.delay=el.matches('.treat,.person')?(i%3)*60:0;observer.observe(el)});
-}
-
-const paletteBtns=[...document.querySelectorAll('[data-color]')];
-function choosePalette(name){
- if(!['lavender','plum','iris'].includes(name))return;
- document.documentElement.dataset.palette=name;
- for(const button of paletteBtns)button.setAttribute('aria-pressed',String(button.dataset.color===name));
- try{localStorage.setItem('ortovin-palette',name)}catch{}
-}
-try{
- const chosen=localStorage.getItem('ortovin-palette');
- if(chosen)choosePalette(chosen);
-}catch{}
-for(const button of paletteBtns)button.addEventListener('click',()=>choosePalette(button.dataset.color));
